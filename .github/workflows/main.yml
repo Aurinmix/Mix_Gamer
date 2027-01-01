@@ -1,8 +1,10 @@
 name: 🎮 MixGamer Discord Alerts
 
 on:
+  # Ejecución automática 2 veces al día (12:00 y 19:00 Europe/Madrid aprox. en UTC+1)
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '0 11,18 * * *'
+  # Permite lanzarlo manualmente desde la pestaña "Actions" de GitHub para probar
   workflow_dispatch:
 
 permissions:
@@ -33,6 +35,9 @@ jobs:
           EPIC_COUNTRY: 'ES'
           EPIC_LOCALE: 'es-ES'
           INCLUDE_FREE_DLCS: 'false'
+          GAMERPOWER_INCLUDE_ITCHIO: 'false'
+          DISCORD_DIGEST_MODE: 'true'
+          MIXWORLDS_SURVIVAL_FOCUS: 'true'
           SEED_ON_FIRST_RUN: 'true'
           FIRST_RUN_MAX_ALERTS_PER_SOURCE: '2'
         run: npm run once
