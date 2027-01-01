@@ -15,7 +15,10 @@ function matchesTargetStore(platformsStr = '') {
   if (lower.includes('epic games') && !lower.includes('steam') && !lower.includes('gog')) {
     return false;
   }
-  return lower.includes('steam') || lower.includes('gog') || lower.includes('itch.io');
+  if (lower.includes('steam') || lower.includes('gog')) {
+    return true;
+  }
+  return Boolean(config.gamerpower.includeItchIo) && lower.includes('itch.io');
 }
 
 /**
@@ -71,6 +74,10 @@ async function checkGamerPowerGiveaways() {
     }
 
     const isFirstRun = await storage.isCategoryEmpty('gamerpower');
+    const maxPerRun = config.digest.enabled
+      ? config.digest.maxFreeGamesPerRun
+      : Number.POSITIVE_INFINITY;
+    const pendingGames = [];
     let sentCount = 0;
 
     for (const item of filtered) {
@@ -80,7 +87,7 @@ async function checkGamerPowerGiveaways() {
       const shouldSilentSeed =
         isFirstRun &&
         config.startup.seedOnFirstRun &&
-        sentCount >= config.startup.firstRunMaxAlerts;
+        pendingGames.length >= config.startup.firstRunMaxAlerts;
 
       if (shouldSilentSeed) {
         await storage.markAsNotified('gamerpower', item.id, item.title);
@@ -88,7 +95,13 @@ async function checkGamerPowerGiveaways() {
         continue;
       }
 
-      const gameData = {
+      if (pendingGames.length >= maxPerRun) {
+        await storage.markAsNotified('gamerpower', item.id, item.title);
+        logger.info(MODULE, `[Tope anti-spam] Archivado sin enviar: ${item.title}`);
+        continue;
+      }
+
+      pendingGames.push({
         id: item.id,
         title: item.title,
         description: item.description || item.instructions || '',
@@ -98,14 +111,30 @@ async function checkGamerPowerGiveaways() {
         endDate: item.end_date && item.end_date !== 'N/A' ? item.end_date : null,
         platform: cleanPlatformName(item.platforms),
         source: 'GamerPower API'
-      };
+      });
+    }
 
-      logger.info(MODULE, `Nueva promoción detectada (${gameData.platform}): "${gameData.title}". Enviando alerta...`);
-      const sent = await discord.sendFreeGameAlert(gameData);
-      if (sent) {
-        await storage.markAsNotified('gamerpower', gameData.id, gameData.title);
-        sentCount++;
-        logger.success(MODULE, `Notificado con éxito: "${gameData.title}"`);
+    if (pendingGames.length > 0) {
+      if (config.digest.enabled) {
+        logger.info(MODULE, `Enviando resumen curado GamerPower (${pendingGames.length} oferta(s))...`);
+        const sent = await discord.sendFreeGamesDigest(pendingGames);
+        if (sent) {
+          for (const gameData of pendingGames) {
+            await storage.markAsNotified('gamerpower', gameData.id, gameData.title);
+          }
+          sentCount = pendingGames.length;
+          logger.success(MODULE, `Resumen GamerPower enviado (${sentCount} oferta(s)).`);
+        }
+      } else {
+        for (const gameData of pendingGames) {
+          logger.info(MODULE, `Nueva promoción detectada (${gameData.platform}): "${gameData.title}". Enviando alerta...`);
+          const sent = await discord.sendFreeGameAlert(gameData);
+          if (sent) {
+            await storage.markAsNotified('gamerpower', gameData.id, gameData.title);
+            sentCount++;
+            logger.success(MODULE, `Notificado con éxito: "${gameData.title}"`);
+          }
+        }
       }
     }
 
@@ -118,5 +147,6 @@ async function checkGamerPowerGiveaways() {
 }
 
 module.exports = {
-  checkGamerPowerGiveaways
+  checkGamerPowerGiveaways,
+  matchesTargetStore
 };

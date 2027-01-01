@@ -17,9 +17,19 @@ module.exports = {
     locale: process.env.EPIC_LOCALE || 'es-ES'
   },
 
+  digest: {
+    enabled: process.env.DISCORD_DIGEST_MODE !== 'false',
+    maxFreeGamesPerRun: parseInt(process.env.MAX_FREE_GAMES_PER_RUN || '6', 10),
+    maxTrailersPerRun: parseInt(process.env.MAX_TRAILERS_PER_RUN || '5', 10)
+  },
+
   gamerpower: {
     includeDlcs: process.env.INCLUDE_FREE_DLCS === 'true',
-    allowedPlatforms: ['steam', 'gog', 'itch.io', 'epic-games-store']
+    includeItchIo: process.env.GAMERPOWER_INCLUDE_ITCHIO === 'true',
+    allowedPlatforms:
+      process.env.GAMERPOWER_INCLUDE_ITCHIO === 'true'
+        ? ['steam', 'gog', 'itch.io']
+        : ['steam', 'gog']
   },
 
   startup: {
@@ -30,9 +40,9 @@ module.exports = {
 
   schedule: {
     timezone: process.env.TIMEZONE || 'Europe/Madrid',
-    epic: process.env.CRON_EPIC || '5 */2 * * *',
-    gamerpower: process.env.CRON_GAMERPOWER || '10 */2 * * *',
-    youtube: process.env.CRON_YOUTUBE || '*/15 * * * *'
+    epic: process.env.CRON_EPIC || '0 12,19 * * *',
+    gamerpower: process.env.CRON_GAMERPOWER || '5 12,19 * * *',
+    youtube: process.env.CRON_YOUTUBE || '10 12,19 * * *'
   },
 
   storage: {
@@ -50,28 +60,48 @@ module.exports = {
     default: 0x5865F2     // Blurple Discord
   },
 
-  // Canales oficiales de YouTube para monitorizar por RSS nativo (Internacionales + Español)
+  // Selección limpia sin duplicados EN/ES, enfocada en PC/ES y grandes eventos
   // Soporta tanto `channelId` ("UC...") como `handle` ("@Canal") o `user`
   youtubeChannels: [
-    // --- Canales Oficiales Internacionales ---
-    { name: 'PlayStation', channelId: 'UC-2Y8dQb0S6DtpxNgAKoJKA', icon: '🟦' },
-    { name: 'Xbox', channelId: 'UCjBp_7RuDBUYbd1LegWEJ8g', icon: '🟩' },
-    { name: 'Nintendo of America', channelId: 'UCGIY_O-8vW4rfX98KlMkvRg', icon: '🟥' },
-    { name: 'IGN', channelId: 'UCKy1dAqELo0zrOtPkf0eTMw', icon: '🎬' },
-    { name: 'The Game Awards / Geoff Keighley', channelId: 'UCaWd5_7JhbQBe4dknZhsHJg', icon: '🏆' },
-
-    // --- Canales Oficiales y Medios en Español ---
-    { name: 'PlayStation España', handle: '@PlayStationES', user: 'PlayStationES', icon: '🟦🇪🇸' },
-    { name: 'Nintendo España', handle: '@NintendoES', user: 'NintendoES', icon: '🟥🇪🇸' },
-    { name: 'Xbox España', handle: '@XboxES', icon: '🟩🇪🇸' },
-    { name: 'Vandal', channelId: 'UCmb0LnmFYceH7toqgmUTJDA', handle: '@VandalOnline', icon: '🎮🇪🇸' },
-    { name: 'Eurogamer_es', channelId: 'UCvmF_tzu-eK6FRfMlOp6-Fg', handle: '@EurogamerSpain', icon: '🕹️🇪🇸' },
-    { name: '3DJuegos', handle: '@3djuegos', user: '3djuegos', icon: '🔥🇪🇸' },
-    { name: 'IGN España', handle: '@IGNEspana', icon: '🎬🇪🇸' }
+    { name: 'Vandal', channelId: 'UCmb0LnmFYceH7toqgmUTJDA', handle: '@VandalOnline', icon: '🎮' },
+    { name: '3DJuegos', handle: '@3djuegos', user: '3djuegos', icon: '🔥' },
+    { name: 'The Game Awards', channelId: 'UCaWd5_7JhbQBe4dknZhsHJg', icon: '🏆' },
+    { name: 'IGN', channelId: 'UCKy1dAqELo0zrOtPkf0eTMw', icon: '🎬' }
   ],
 
-  // Filtro de palabras clave para Tráilers y Revelaciones (Inglés y Español)
+  // Filtro de palabras clave para Tráilers Survival/PvE/PC y grandes revelaciones
   youtubeFilters: {
+    survivalFocus: process.env.MIXWORLDS_SURVIVAL_FOCUS !== 'false',
+    focusKeywords: [
+      'ark',
+      'v rising',
+      'enshrouded',
+      'hytale',
+      'palworld',
+      'dune',
+      'conan',
+      'no man\'s sky',
+      '7 days to die',
+      'subnautica',
+      'valheim',
+      'soulmask',
+      'once human',
+      'grounded',
+      'survival',
+      'supervivencia',
+      'pve',
+      'co-op',
+      'coop',
+      'cooperativo',
+      'sandbox',
+      'base building',
+      'mundo abierto',
+      'open world',
+      'world premiere',
+      'summer game fest',
+      'game awards',
+      'pc gaming show'
+    ],
     includeKeywords: [
       'trailer',
       'tráiler',

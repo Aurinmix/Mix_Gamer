@@ -177,7 +177,109 @@ async function sendTrailerAlert(video) {
   return sendWebhook(config.webhooks.trailers, payload);
 }
 
+/**
+ * Envía un resumen curado de juegos gratis PC en 1 solo embed (modo anti-spam).
+ * @param {Array<Object>} games Lista de juegos gratis nuevos.
+ */
+async function sendFreeGamesDigest(games = []) {
+  if (!Array.isArray(games) || games.length === 0) return false;
+  if (!config.digest.enabled && games.length === 1) {
+    return sendFreeGameAlert(games[0]);
+  }
+
+  const mention = buildRoleMention(config.roles.freeGames);
+  const lines = games.map((game) => {
+    const price =
+      game.originalPrice && game.originalPrice !== 'N/A'
+        ? `~~${game.originalPrice}~~ → **GRATIS**`
+        : '**GRATIS**';
+    let endTxt = '';
+    if (game.endDate) {
+      const unix = Math.floor(new Date(game.endDate).getTime() / 1000);
+      if (!Number.isNaN(unix) && unix > 0) {
+        endTxt = ` • Hasta <t:${unix}:R>`;
+      }
+    }
+    return `• **[${game.title}](${game.url})** — ${game.platform} (${price}${endTxt})`;
+  });
+
+  let description = lines.join('\n');
+  if (description.length > 3900) {
+    description = `${description.substring(0, 3897)}...`;
+  }
+
+  const firstWithImg = games.find((g) => g.imageUrl);
+  const embed = {
+    title: '🎁 Juegos Gratis PC — Resumen MixWorlds',
+    description,
+    color: resolvePlatformColor(games[0].platform),
+    footer: {
+      text: `Bot MixGamer • ${games.length} oferta(s) nueva(s) sin spam`
+    },
+    timestamp: new Date().toISOString()
+  };
+  if (firstWithImg) {
+    embed.image = { url: firstWithImg.imageUrl };
+  }
+
+  const payload = {
+    username: 'MixGamer • Juegos Gratis',
+    content: mention ? `${mention} Resumen de juegos gratis PC:` : undefined,
+    embeds: [embed]
+  };
+
+  return sendWebhook(config.webhooks.freeGames, payload);
+}
+
+/**
+ * Envía un resumen curado de tráilers Survival y novedades PC en 1 solo embed.
+ * @param {Array<Object>} videos Lista de tráilers nuevos deduplicados.
+ */
+async function sendTrailersDigest(videos = []) {
+  if (!Array.isArray(videos) || videos.length === 0) return false;
+  if (!config.digest.enabled && videos.length === 1) {
+    return sendTrailerAlert(videos[0]);
+  }
+
+  const mention = buildRoleMention(config.roles.trailers);
+  const lines = videos.map((video, idx) => {
+    let timeTxt = '';
+    if (video.publishedAt) {
+      const unix = Math.floor(new Date(video.publishedAt).getTime() / 1000);
+      if (!Number.isNaN(unix) && unix > 0) {
+        timeTxt = ` • <t:${unix}:R>`;
+      }
+    }
+    return `${idx + 1}. ${video.channelIcon || '🎬'} **[${video.title}](${video.url})** (${video.channelName}${timeTxt})`;
+  });
+
+  let description = lines.join('\n');
+  if (description.length > 3900) {
+    description = `${description.substring(0, 3897)}...`;
+  }
+
+  const embed = {
+    title: '🎬 Tráilers Survival y Novedades PC — Resumen MixWorlds',
+    description,
+    color: config.colors.youtube,
+    footer: {
+      text: `Bot MixGamer • ${videos.length} tráiler(s) filtrado(s)`
+    },
+    timestamp: new Date().toISOString()
+  };
+
+  const payload = {
+    username: 'MixGamer • Tráilers & Noticias',
+    content: mention ? `${mention} Resumen curado de tráilers:` : undefined,
+    embeds: [embed]
+  };
+
+  return sendWebhook(config.webhooks.trailers, payload);
+}
+
 module.exports = {
   sendFreeGameAlert,
-  sendTrailerAlert
+  sendFreeGamesDigest,
+  sendTrailerAlert,
+  sendTrailersDigest
 };

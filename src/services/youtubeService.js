@@ -14,7 +14,7 @@ const parser = new Parser({
 
 /**
  * Evalúa si el título del vídeo corresponde a un Tráiler / Gameplay / Revelación
- * y no contiene palabras excluidas (ej. #shorts, podcast, review).
+ * relevante (sin palabras excluidas y, con survivalFocus activo, orientado a Survival/PvE/PC).
  */
 function isRelevantTrailer(title = '') {
   const lower = title.toLowerCase();
@@ -27,7 +27,34 @@ function isRelevantTrailer(title = '') {
   const hasIncluded = config.youtubeFilters.includeKeywords.some((word) =>
     lower.includes(word.toLowerCase())
   );
-  return hasIncluded;
+  if (!hasIncluded) return false;
+
+  if (config.youtubeFilters.survivalFocus) {
+    const focusList = config.youtubeFilters.focusKeywords || [];
+    return focusList.some((word) => lower.includes(word.toLowerCase()));
+  }
+
+  return true;
+}
+
+/**
+ * Normaliza el título para deduplicar el mismo tráiler publicado en varios canales.
+ */
+function normalizeTrailerKey(title = '') {
+  return String(title)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(
+      /\b(official|oficial|trailer|tráiler|teaser|gameplay|reveal|launch|story|cinematic|announcement|world premiere|4k|60fps|hd|pc|ps5|xbox|nintendo|switch|espanol|spanish|subtitulado|en|de|del|la|el|y|the|of|a)\b/g,
+      ' '
+    )
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 1)
+    .slice(0, 6)
+    .join(' ');
 }
 
 /**
@@ -85,8 +112,14 @@ async function resolveChannelFeedUrl(channel) {
  * Recorre los canales de YouTube configurados mediante su feed RSS nativo.
  */
 async function checkYouTubeTrailers() {
-  logger.info(MODULE, `Revisando feeds RSS de ${config.youtubeChannels.length} canales oficiales...`);
+  logger.info(MODULE, `Revisando feeds RSS de ${config.youtubeChannels.length} canales filtrados...`);
   const isFirstRun = await storage.isCategoryEmpty('youtube');
+  const maxPerRun = config.digest.enabled
+    ? config.digest.maxTrailersPerRun
+    : Number.POSITIVE_INFINITY;
+  const pendingVideos = [];
+  const duplicateIdsToMark = [];
+  const seenKeys = new Set();
   let totalSent = 0;
 
   for (const channel of config.youtubeChannels) {
@@ -98,14 +131,12 @@ async function checkYouTubeTrailers() {
 
     try {
       const feed = await parser.parseURL(feedUrl);
-      const items = (feed.items || []).slice(0, 10); // Evaluar los 10 más recientes por canal
-      let channelSentCount = 0;
+      const items = (feed.items || []).slice(0, 10);
 
       for (const item of items) {
         const videoId = item['yt:videoId'] || item.id || item.link;
         if (!videoId) continue;
 
-        // Ignorar Shorts si la URL apunta a /shorts/
         if (item.link && item.link.includes('/shorts/')) continue;
 
         if (!isRelevantTrailer(item.title)) continue;
@@ -113,11 +144,18 @@ async function checkYouTubeTrailers() {
         const alreadyNotified = await storage.has('youtube', videoId);
         if (alreadyNotified) continue;
 
-        // Si es primera ejecución con DB vacía, enviamos como máximo 1 vídeo de muestra en total y sembramos el resto
+        const dedupKey = normalizeTrailerKey(item.title);
+        if (dedupKey && seenKeys.has(dedupKey)) {
+          duplicateIdsToMark.push({ id: videoId, title: item.title });
+          logger.info(MODULE, `[Deduplicado] Tráiler repetido en ${channel.name}: ${item.title}`);
+          continue;
+        }
+        if (dedupKey) seenKeys.add(dedupKey);
+
         const shouldSilentSeed =
           isFirstRun &&
           config.startup.seedOnFirstRun &&
-          totalSent >= config.startup.firstRunMaxAlerts;
+          pendingVideos.length >= config.startup.firstRunMaxAlerts;
 
         if (shouldSilentSeed) {
           await storage.markAsNotified('youtube', videoId, item.title);
@@ -125,26 +163,53 @@ async function checkYouTubeTrailers() {
           continue;
         }
 
-        const videoData = {
+        if (pendingVideos.length >= maxPerRun) {
+          duplicateIdsToMark.push({ id: videoId, title: item.title });
+          logger.info(MODULE, `[Tope anti-spam] Archivado sin enviar (${channel.name}): ${item.title}`);
+          continue;
+        }
+
+        pendingVideos.push({
           id: videoId,
           title: item.title,
           url: item.link || `https://www.youtube.com/watch?v=${videoId}`,
           publishedAt: item.pubDate || item.isoDate || item.published,
           channelName: channel.name,
           channelIcon: channel.icon
-        };
-
-        logger.info(MODULE, `Nuevo tráiler en ${channel.name}: "${videoData.title}". Enviando alerta...`);
-        const sent = await discord.sendTrailerAlert(videoData);
-        if (sent) {
-          await storage.markAsNotified('youtube', videoId, videoData.title);
-          channelSentCount++;
-          totalSent++;
-          logger.success(MODULE, `Tráiler notificado (${channel.name}): "${videoData.title}"`);
-        }
+        });
       }
     } catch (err) {
       logger.error(MODULE, `Error leyendo RSS del canal ${channel.name}`, err);
+    }
+  }
+
+  if (pendingVideos.length > 0) {
+    if (config.digest.enabled) {
+      logger.info(MODULE, `Enviando resumen curado de tráilers (${pendingVideos.length})...`);
+      const sent = await discord.sendTrailersDigest(pendingVideos);
+      if (sent) {
+        for (const videoData of pendingVideos) {
+          await storage.markAsNotified('youtube', videoData.id, videoData.title);
+        }
+        for (const dup of duplicateIdsToMark) {
+          await storage.markAsNotified('youtube', dup.id, dup.title);
+        }
+        totalSent = pendingVideos.length;
+        logger.success(MODULE, `Resumen de tráilers enviado (${totalSent}).`);
+      }
+    } else {
+      for (const videoData of pendingVideos) {
+        logger.info(MODULE, `Nuevo tráiler en ${videoData.channelName}: "${videoData.title}". Enviando alerta...`);
+        const sent = await discord.sendTrailerAlert(videoData);
+        if (sent) {
+          await storage.markAsNotified('youtube', videoData.id, videoData.title);
+          totalSent++;
+          logger.success(MODULE, `Tráiler notificado (${videoData.channelName}): "${videoData.title}"`);
+        }
+      }
+      for (const dup of duplicateIdsToMark) {
+        await storage.markAsNotified('youtube', dup.id, dup.title);
+      }
     }
   }
 
@@ -154,5 +219,7 @@ async function checkYouTubeTrailers() {
 }
 
 module.exports = {
-  checkYouTubeTrailers
+  checkYouTubeTrailers,
+  isRelevantTrailer,
+  normalizeTrailerKey
 };

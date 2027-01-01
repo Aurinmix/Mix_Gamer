@@ -107,6 +107,10 @@ async function checkEpicFreeGames() {
     }
 
     const isFirstRun = await storage.isCategoryEmpty('epic');
+    const maxPerRun = config.digest.enabled
+      ? config.digest.maxFreeGamesPerRun
+      : Number.POSITIVE_INFINITY;
+    const pendingGames = [];
     let sentCount = 0;
 
     for (const game of activeFreeGames) {
@@ -116,7 +120,7 @@ async function checkEpicFreeGames() {
       const shouldSilentSeed =
         isFirstRun &&
         config.startup.seedOnFirstRun &&
-        sentCount >= config.startup.firstRunMaxAlerts;
+        pendingGames.length >= config.startup.firstRunMaxAlerts;
 
       if (shouldSilentSeed) {
         await storage.markAsNotified('epic', game.id, game.title);
@@ -124,12 +128,36 @@ async function checkEpicFreeGames() {
         continue;
       }
 
-      logger.info(MODULE, `Nuevo juego gratis detectado: "${game.title}". Enviando alerta...`);
-      const sent = await discord.sendFreeGameAlert(game);
-      if (sent) {
+      if (pendingGames.length >= maxPerRun) {
         await storage.markAsNotified('epic', game.id, game.title);
-        sentCount++;
-        logger.success(MODULE, `Notificado con éxito: "${game.title}"`);
+        logger.info(MODULE, `[Tope anti-spam] Archivado sin enviar: ${game.title}`);
+        continue;
+      }
+
+      pendingGames.push(game);
+    }
+
+    if (pendingGames.length > 0) {
+      if (config.digest.enabled) {
+        logger.info(MODULE, `Enviando resumen curado Epic Games (${pendingGames.length} oferta(s))...`);
+        const sent = await discord.sendFreeGamesDigest(pendingGames);
+        if (sent) {
+          for (const game of pendingGames) {
+            await storage.markAsNotified('epic', game.id, game.title);
+          }
+          sentCount = pendingGames.length;
+          logger.success(MODULE, `Resumen Epic enviado (${sentCount} oferta(s)).`);
+        }
+      } else {
+        for (const game of pendingGames) {
+          logger.info(MODULE, `Nuevo juego gratis detectado: "${game.title}". Enviando alerta...`);
+          const sent = await discord.sendFreeGameAlert(game);
+          if (sent) {
+            await storage.markAsNotified('epic', game.id, game.title);
+            sentCount++;
+            logger.success(MODULE, `Notificado con éxito: "${game.title}"`);
+          }
+        }
       }
     }
 
